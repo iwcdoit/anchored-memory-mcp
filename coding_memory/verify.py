@@ -3,22 +3,29 @@
 import argparse
 import json
 from pathlib import PurePosixPath
+import sys
 from time import monotonic, sleep
 from urllib.error import HTTPError
 from urllib.parse import quote
 from urllib.request import ProxyHandler, Request, build_opener
 from uuid import uuid4
 
-from .__main__ import http_get
 from .config import ROOT_DIR
 from .drift import scan_notes_contracts
+from .i18n import Lang, extract_argv_lang, tr
+
+
+def http_get(url: str, timeout: float = 3.0) -> bytes:
+    with build_opener(ProxyHandler({})).open(url, timeout=timeout) as resp:
+        return resp.read()
 
 
 class McpStreamClient:
     """Minimal JSON-RPC client for MCP Streamable HTTP transport."""
 
-    def __init__(self, endpoint: str) -> None:
+    def __init__(self, endpoint: str, timeout: float = 15.0) -> None:
         self.endpoint = endpoint
+        self.timeout = timeout
         self._opener = build_opener(ProxyHandler({}))
         self._session_id: str | None = None
         self._protocol_version = "2025-03-26"
@@ -43,7 +50,7 @@ class McpStreamClient:
             payload["id"] = self._seq
 
         req = Request(self.endpoint, data=json.dumps(payload).encode("utf-8"), headers=self._headers())
-        with self._opener.open(req, timeout=15) as resp:
+        with self._opener.open(req, timeout=self.timeout) as resp:
             self._session_id = resp.headers.get("Mcp-Session-Id") or self._session_id
             if is_notification:
                 return {}
@@ -68,7 +75,7 @@ class McpStreamClient:
             {
                 "protocolVersion": self._protocol_version,
                 "capabilities": {},
-                "clientInfo": {"name": "anchored-memory-mcp-verifier", "version": "0.1.0"},
+                "clientInfo": {"name": "anchored-memory-cli", "version": "0.2.0"},
             },
         )
         self._protocol_version = init_res["protocolVersion"]
@@ -98,12 +105,13 @@ class McpStreamClient:
             return text_chunk
 
 
-def verify_hybrid_retrieval(client: McpStreamClient) -> None:
+def verify_hybrid_retrieval(client: McpStreamClient, lang: Lang = "en") -> None:
     test_cases = {
         "text": ("ERR_ACCOUNT_LOCK_TIMEOUT", "热点账户行锁超时排查"),
         "vector": ("高并发下单个归集账户行锁排队阻塞连接池怎么拆分优化？", "热点账户行锁超时排查"),
         "hybrid": ("热点账户 行锁超时 Hash 分片归集", "热点账户行锁超时排查"),
     }
+    tag = tr(lang, "[通过]", "[PASS]")
     for mode, (query_text, expected_title) in test_cases.items():
         deadline = monotonic() + 30
         while True:
@@ -117,14 +125,21 @@ def verify_hybrid_retrieval(client: McpStreamClient) -> None:
             )
             hits = res.get("results", []) if isinstance(res, dict) else []
             if any(item.get("title") == expected_title for item in hits):
-                print(f"[PASS] search_notes ({mode}): matched '{expected_title}'")
+                print(
+                    tr(
+                        lang,
+                        f"{tag} search_notes ({mode}): 命中 '{expected_title}'",
+                        f"{tag} search_notes ({mode}): matched '{expected_title}'",
+                    )
+                )
                 break
             if monotonic() >= deadline:
                 raise RuntimeError(f"Retrieval check timed out in mode={mode} for query={query_text!r}")
             sleep(1.0)
 
 
-def verify_write_and_publish(client: McpStreamClient, site_url: str) -> None:
+def verify_write_and_publish(client: McpStreamClient, site_url: str, lang: Lang = "en") -> None:
+    tag = tr(lang, "[通过]", "[PASS]")
     note_title = f"Verify Note {uuid4().hex[:8]}"
     token = f"verify-token-{uuid4().hex}"
     folder = "projects/pay-ledger/verify"
@@ -145,7 +160,7 @@ def verify_write_and_publish(client: McpStreamClient, site_url: str) -> None:
         read_back = client.call_tool("read_note", project="main", identifier=identifier)
         if token not in json.dumps(read_back, ensure_ascii=False):
             raise RuntimeError("read_note content did not match written token")
-        print("[PASS] write_note -> read_note roundtrip")
+        print(tr(lang, f"{tag} write_note -> read_note 读写闭环验证通过", f"{tag} write_note -> read_note roundtrip"))
 
         rel_path = PurePosixPath(created["file_path"]).with_suffix("").as_posix()
         page_url = f"{site_url.rstrip('/')}/{quote(rel_path)}/"
@@ -153,7 +168,13 @@ def verify_write_and_publish(client: McpStreamClient, site_url: str) -> None:
         while True:
             try:
                 if token.encode("utf-8") in http_get(page_url):
-                    print("[PASS] MkDocs live page rendering verified")
+                    print(
+                        tr(
+                            lang,
+                            f"{tag} MkDocs 知识站实时渲染验证通过",
+                            f"{tag} MkDocs live page rendering verified",
+                        )
+                    )
                     break
             except HTTPError as err:
                 if err.code != 404:
@@ -165,28 +186,57 @@ def verify_write_and_publish(client: McpStreamClient, site_url: str) -> None:
         client.call_tool("delete_note", project="main", identifier=identifier, output_format="json")
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--mcp-url", default="http://localhost:8000/mcp")
-    parser.add_argument("--site-url", default="http://localhost:8088")
-    parser.add_argument("--write-check", action="store_true", help="Verify write/read/publish lifecycle")
-    args = parser.parse_args()
-
+def run_verification(mcp_url: str, site_url: str, *, write_check: bool = False, lang: Lang = "en") -> None:
+    tag = tr(lang, "[通过]", "[PASS]")
     reports = scan_notes_contracts(ROOT_DIR / "examples" / "notes")
     for rep in reports:
         if rep.drift_level == "UNANCHORED" or not (rep.probes or rep.verifications):
             raise SystemExit(f"Missing Code Anchors or Playbook in sample note: {rep.title}")
-    print(f"[PASS] Code Anchors & Playbook contract check ({len(reports)} notes)")
+    print(
+        tr(
+            lang,
+            f"{tag} 代码锚点与 Playbook 契约检查通过（共 {len(reports)} 篇示例笔记）",
+            f"{tag} Code Anchors & Playbook contract check ({len(reports)} notes)",
+        )
+    )
 
-    with McpStreamClient(args.mcp_url) as client:
+    with McpStreamClient(mcp_url) as client:
         available = {t["name"] for t in client.request("tools/list")["tools"]}
         required = {"search_notes", "read_note", "write_note", "delete_note"}
         if not (required <= available):
             raise SystemExit(f"Missing required MCP tools: {required - available}")
-        print("[PASS] MCP Streamable HTTP handshake & tool discovery")
-        verify_hybrid_retrieval(client)
-        if args.write_check:
-            verify_write_and_publish(client, args.site_url)
+        print(
+            tr(
+                lang,
+                f"{tag} MCP Streamable HTTP 握手与工具发现正常",
+                f"{tag} MCP Streamable HTTP handshake & tool discovery",
+            )
+        )
+        verify_hybrid_retrieval(client, lang=lang)
+        if write_check:
+            verify_write_and_publish(client, site_url, lang=lang)
+
+
+def main(argv: list[str] | None = None) -> None:
+    raw_argv = sys.argv[1:] if argv is None else argv
+    lang = extract_argv_lang(raw_argv)
+    parser = argparse.ArgumentParser(
+        description=tr(
+            lang,
+            "端到端验证：代码锚点契约、MCP 混合检索与 MkDocs 实时发布",
+            "End-to-end verification for Code Anchors, MCP hybrid search, and MkDocs live rendering",
+        )
+    )
+    parser.add_argument("--mcp-url", default="http://localhost:8000/mcp")
+    parser.add_argument("--site-url", default="http://localhost:8088")
+    parser.add_argument(
+        "--write-check",
+        action="store_true",
+        help=tr(lang, "额外执行写入/读取/网页渲染全链路验证", "Verify write/read/publish lifecycle"),
+    )
+    parser.add_argument("--lang", choices=["zh", "en"], default=lang)
+    args = parser.parse_args(raw_argv)
+    run_verification(args.mcp_url, args.site_url, write_check=args.write_check, lang=args.lang)
 
 
 if __name__ == "__main__":

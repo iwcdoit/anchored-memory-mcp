@@ -1,4 +1,4 @@
-"""Local BGE Chinese embedding service with OpenAI-compatible /v1/embeddings API."""
+"""Local BGE embedding service (zh / en) with OpenAI-compatible /v1/embeddings API."""
 
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -23,11 +23,11 @@ class EmbedPayload(BaseModel):
     model: str = CFG.model_alias
     input: NonEmptyText | TextBatch
     encoding_format: Literal["float"] = "float"
-    dimensions: Literal[512] | None = None
+    dimensions: int | None = None
 
 
 class BgeEmbeddingEngine:
-    """Thread-safe wrapper around BAAI/bge-small-zh-v1.5 with CLS pooling and L2 normalization."""
+    """Thread-safe wrapper around BAAI/bge-small-{zh,en}-v1.5 with CLS pooling and L2 normalization."""
 
     def __init__(self, model_dir: Path) -> None:
         threads = int(os.environ.get("CMEM_THREADS", "2"))
@@ -79,12 +79,17 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
     yield
 
 
-app = FastAPI(title="Coding Memory Chinese Embedding Service", lifespan=_lifespan)
+app = FastAPI(title="Anchored Memory Local Embedding Service", lifespan=_lifespan)
 
 
 @app.get("/healthz")
 def healthz() -> dict[str, str | int]:
-    return {"status": "ok", "model": CFG.model_alias, "dimensions": CFG.vector_dim}
+    return {
+        "status": "ok",
+        "embed_lang": CFG.embed_lang,
+        "model": CFG.model_alias,
+        "dimensions": CFG.vector_dim,
+    }
 
 
 @app.get("/v1/models")
@@ -99,6 +104,11 @@ def list_models() -> dict:
 def create_embeddings(payload: EmbedPayload, request: Request) -> dict:
     if payload.model not in {CFG.model_alias, CFG.model_repo}:
         raise HTTPException(status_code=404, detail=f"Unsupported model: {payload.model}")
+    if payload.dimensions is not None and payload.dimensions != CFG.vector_dim:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unsupported dimensions={payload.dimensions}, expected {CFG.vector_dim}",
+        )
     batch = [payload.input] if isinstance(payload.input, str) else payload.input
     vectors, total_tokens = request.app.state.engine.embed_texts(batch)
     return {

@@ -14,7 +14,7 @@ ENV UV_PROJECT_ENVIRONMENT=/opt/cmem-venv \
 
 WORKDIR /app
 COPY pyproject.toml uv.lock ./
-RUN --mount=type=cache,target=/root/.cache/uv uv sync --locked --only-group "$SERVICE_GROUP"
+RUN --mount=type=cache,target=/root/.cache/uv uv sync --locked --no-install-project --only-group "$SERVICE_GROUP"
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends libgomp1 libstdc++6 \
@@ -24,6 +24,7 @@ RUN groupadd --gid 10001 cmem && useradd --create-home --uid 10001 --gid cmem cm
     && install -d -o cmem -g cmem /data/notes /data/config /data/cache
 
 COPY coding_memory/ ./coding_memory/
+COPY README.md mkdocs.yml ./
 COPY examples/notes/ ./examples/notes/
-COPY mkdocs.yml ./
+RUN --mount=type=cache,target=/root/.cache/uv uv sync --locked --only-group "$SERVICE_GROUP"
 USER cmem

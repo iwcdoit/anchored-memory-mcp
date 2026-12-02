@@ -1,6 +1,5 @@
-"""Service entrypoint and local multi-process orchestrator for Coding Memory MCP."""
+"""Service runner and local multi-process orchestrator for Anchored Memory MCP."""
 
-import argparse
 from collections.abc import Callable
 import os
 from pathlib import Path
@@ -10,14 +9,10 @@ import socket
 import subprocess
 import sys
 from time import monotonic, sleep
-from urllib.request import ProxyHandler, build_opener
 
-from .config import CFG, ROOT_DIR
-
-
-def http_get(url: str, timeout: float = 3.0) -> bytes:
-    with build_opener(ProxyHandler({})).open(url, timeout=timeout) as resp:
-        return resp.read()
+from .config import CFG, ROOT_DIR, _build_runtime_config
+from .i18n import Lang, tr
+from .verify import http_get
 
 
 def tcp_ping(host: str, port: int, timeout: float = 3.0) -> None:
@@ -30,6 +25,8 @@ def init_sample_notes(notes_dir: Path, config_dir: Path) -> None:
     if os.environ.get("CMEM_INIT_SAMPLES", "1") != "1" or flag_file.exists():
         return
     sample_root = ROOT_DIR / "examples" / "notes"
+    if not sample_root.exists():
+        return
     for md_file in sorted(sample_root.rglob("*.md")):
         target = notes_dir / md_file.relative_to(sample_root)
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -39,7 +36,8 @@ def init_sample_notes(notes_dir: Path, config_dir: Path) -> None:
 
 
 def run_memory_server(host: str, port: int) -> None:
-    notes_dir, config_dir = CFG.notes_dir, CFG.config_dir
+    cfg = _build_runtime_config()
+    notes_dir, config_dir = cfg.notes_dir, cfg.config_dir
     notes_dir.mkdir(parents=True, exist_ok=True)
     config_dir.mkdir(parents=True, exist_ok=True)
     init_sample_notes(notes_dir, config_dir)
@@ -47,7 +45,8 @@ def run_memory_server(host: str, port: int) -> None:
     index_md = notes_dir / "index.md"
     if not index_md.exists():
         index_md.write_text(
-            "# AI Coding 研发记忆库\n\n通过 MCP 检索与沉淀项目排障经验、架构约束与技术方案。\n",
+            "# AI Coding Engineering Memory\n\n"
+            "Search and capture verified debugging lessons, architecture constraints, and Playbooks via MCP.\n",
             encoding="utf-8",
         )
 
@@ -59,15 +58,15 @@ def run_memory_server(host: str, port: int) -> None:
         "BASIC_MEMORY_SEMANTIC_SEARCH_ENABLED": "true",
         "BASIC_MEMORY_DEFAULT_SEARCH_TYPE": "hybrid",
         "BASIC_MEMORY_SEMANTIC_EMBEDDING_PROVIDER": "litellm",
-        "BASIC_MEMORY_SEMANTIC_EMBEDDING_MODEL": f"openai/{CFG.model_alias}",
+        "BASIC_MEMORY_SEMANTIC_EMBEDDING_MODEL": f"openai/{cfg.model_alias}",
         "BASIC_MEMORY_SEMANTIC_EMBEDDING_API_BASE": os.environ.get(
-            "CMEM_EMBED_URL", f"http://localhost:{CFG.embed_port}/v1"
+            "CMEM_EMBED_URL", f"http://localhost:{cfg.embed_port}/v1"
         ),
         "BASIC_MEMORY_SEMANTIC_EMBEDDING_API_KEY": "local-no-auth",
-        "BASIC_MEMORY_SEMANTIC_EMBEDDING_DIMENSIONS": str(CFG.vector_dim),
+        "BASIC_MEMORY_SEMANTIC_EMBEDDING_DIMENSIONS": str(cfg.vector_dim),
         "BASIC_MEMORY_SEMANTIC_EMBEDDING_FORWARD_DIMENSIONS": "false",
-        "BASIC_MEMORY_SEMANTIC_EMBEDDING_QUERY_PREFIX": CFG.query_instruction,
-        "BASIC_MEMORY_SEMANTIC_MIN_SIMILARITY": CFG.similarity_threshold,
+        "BASIC_MEMORY_SEMANTIC_EMBEDDING_QUERY_PREFIX": cfg.query_instruction,
+        "BASIC_MEMORY_SEMANTIC_MIN_SIMILARITY": cfg.similarity_threshold,
         "BASIC_MEMORY_AUTO_UPDATE": "false",
         "BASIC_MEMORY_CLOUD_PROMO_OPT_OUT": "true",
         "BASIC_MEMORY_LOGFIRE_ENABLED": "false",
@@ -76,6 +75,11 @@ def run_memory_server(host: str, port: int) -> None:
         "LITELLM_LOCAL_MODEL_COST_MAP": "true",
     })
     bm_bin = Path(sys.executable).with_name("bm")
+    if not bm_bin.exists():
+        raise SystemExit(
+            "Basic Memory ('bm') is not installed in the current Python environment. "
+            "Run via 'uv sync --locked && uv run anchored-memory up' or 'docker compose up --build'."
+        )
     os.execve(
         bm_bin,
         [str(bm_bin), "mcp", "--transport", "streamable-http", "--host", host, "--port", str(port), "--path", "/mcp"],
@@ -137,12 +141,23 @@ def _terminate_all(procs: list[subprocess.Popen]) -> None:
             proc.wait()
 
 
-def run_all_local(mcp_port: int, embed_port: int, site_port: int, timeout: int) -> None:
+def run_all_local(
+    mcp_port: int,
+    embed_port: int,
+    site_port: int,
+    timeout: int,
+    *,
+    embed_lang: str | None = None,
+    lang: Lang = "en",
+) -> None:
     host = "localhost"
     child_env = os.environ | {
         "PYTHONUNBUFFERED": "1",
         "CMEM_EMBED_URL": f"http://{host}:{embed_port}/v1",
     }
+    if embed_lang:
+        child_env["CMEM_EMBED_LANG"] = embed_lang
+
     procs: list[subprocess.Popen] = []
 
     def spawn(role: str, port: int) -> subprocess.Popen:
@@ -165,8 +180,22 @@ def run_all_local(mcp_port: int, embed_port: int, site_port: int, timeout: int) 
         p_site = spawn("site", site_port)
         _await_ready(p_site, "site", lambda: http_get(f"http://{host}:{site_port}/"), timeout)
 
-        print(f"[CodingMemory] MCP Endpoint : http://{host}:{mcp_port}/mcp", flush=True)
-        print(f"[CodingMemory] Knowledge UI : http://{host}:{site_port}/", flush=True)
+        print(
+            tr(
+                lang,
+                f"[AnchoredMemory] MCP 服务端已就绪 : http://{host}:{mcp_port}/mcp",
+                f"[AnchoredMemory] MCP Endpoint : http://{host}:{mcp_port}/mcp",
+            ),
+            flush=True,
+        )
+        print(
+            tr(
+                lang,
+                f"[AnchoredMemory] MkDocs 知识站已就绪: http://{host}:{site_port}/",
+                f"[AnchoredMemory] Knowledge UI : http://{host}:{site_port}/",
+            ),
+            flush=True,
+        )
         while True:
             for name, proc in zip(("embedding", "memory", "site"), procs):
                 if proc.poll() is not None:
@@ -179,40 +208,9 @@ def run_all_local(mcp_port: int, embed_port: int, site_port: int, timeout: int) 
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Coding Memory MCP service runner")
-    sub = parser.add_subparsers(dest="command", required=True)
+    from .cli import main as cli_main
 
-    defaults = {"memory": CFG.mcp_port, "embedding": CFG.embed_port, "site": CFG.site_port}
-    for role, default_port in defaults.items():
-        p = sub.add_parser(role)
-        p.add_argument("--host", default="localhost")
-        p.add_argument("--port", type=int, default=default_port)
-
-    p_local = sub.add_parser("local", help="Run all three services locally without Docker")
-    p_local.add_argument("--mcp-port", type=int, default=CFG.mcp_port)
-    p_local.add_argument("--embedding-port", type=int, default=CFG.embed_port)
-    p_local.add_argument("--site-port", type=int, default=CFG.site_port)
-    p_local.add_argument("--startup-timeout", type=int, default=300)
-
-    p_probe = sub.add_parser("health", help="Container healthcheck helper")
-    p_probe.add_argument("kind", choices=["http", "tcp"])
-    p_probe.add_argument("target")
-    p_probe.add_argument("port", nargs="?", type=int)
-
-    args = parser.parse_args()
-    if args.command == "memory":
-        run_memory_server(args.host, args.port)
-    elif args.command == "embedding":
-        run_embedding_server(args.host, args.port)
-    elif args.command == "site":
-        run_docs_site(args.host, args.port)
-    elif args.command == "local":
-        run_all_local(args.mcp_port, args.embedding_port, args.site_port, args.startup_timeout)
-    elif args.command == "health":
-        if args.kind == "http":
-            http_get(args.target)
-        else:
-            tcp_ping(args.target, int(args.port))
+    cli_main()
 
 
 if __name__ == "__main__":

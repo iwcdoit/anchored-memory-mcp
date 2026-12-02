@@ -7,6 +7,7 @@ services:
     command: [python, -m, coding_memory, embedding, --host, 0.0.0.0, --port, "8001"]
     environment:
       CMEM_THREADS: "${CMEM_THREADS:-2}"
+      CMEM_EMBED_LANG: "${CMEM_EMBED_LANG:-zh}"
     volumes:
       - embedding-cache:/data/cache
     healthcheck:
@@ -27,6 +28,7 @@ services:
         condition: service_healthy
     environment:
       CMEM_EMBED_URL: http://embedding:8001/v1
+      CMEM_EMBED_LANG: "${CMEM_EMBED_LANG:-zh}"
       CMEM_INIT_SAMPLES: "${CMEM_INIT_SAMPLES:-1}"
     ports:
       - "${MCP_PORT:-8000}:8000"

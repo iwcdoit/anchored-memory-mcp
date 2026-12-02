@@ -1,3 +1,3 @@
-"""Coding Memory MCP: Self-hosted hybrid memory & knowledge service for AI Coding tools."""
+"""Anchored Memory MCP: Code-anchored hybrid memory service & CLI for AI Coding assistants."""
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
