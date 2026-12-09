@@ -56,7 +56,13 @@ anchored-memory context /path/to/your-service-repo
 在多微服务研发场景下，多个独立的业务 Git 仓库共享同一个 Basic Memory MCP 服务。系统围绕**「轻量化、零额外工具轮次、负 Token 开销」**设计以下四步工作流：
 
 ### 第一步：项目级配置挂载 MCP 服务（支持 `anchored-memory init` 一键生成合并）
-各业务子仓库根目录通过客户端配置文件（.mcp.json、.codex/config.toml、.cursor/mcp.json）统一接入共享的 Streamable HTTP MCP 服务端（:8000/mcp）。日常普通编码任务零 MCP 调用、零额外 Token 消耗。
+各业务子仓库根目录通过客户端配置文件（.mcp.json、.codex/config.toml、.cursor/mcp.json）统一接入共享的 Streamable HTTP MCP 服务。日常普通编码任务零 MCP 调用、零额外 Token 消耗。
+
+MCP 在线域名为 [https://mcp.bottlecz.cn](https://mcp.bottlecz.cn)。接入时使用完整的 `/memory/mcp` 端点。
+
+```bash
+anchored-memory init /path/to/your-service-repo --lang zh --mcp-url https://mcp.bottlecz.cn/memory/mcp
+```
 
 ### 第二步：自动读取子项目 AGENTS.md 入口与底部钩子
 AI 进入具体微服务仓库时，仅加载该项目根目录下的精简 **AGENTS.md**（**CLAUDE.md** 仅一行 @AGENTS.md 引用同一事实源），获取模块划分与构建测试命令，并通过文件末尾的钩子接管按需加载策略：
@@ -125,7 +131,7 @@ docker compose up --build --wait --wait-timeout 420
 docker compose ps
 ```
 
-| 服务组件 | 默认地址 | 职责说明 |
+| 服务组件 | 本地默认地址 | 职责说明 |
 | :--- | :--- | :--- |
 | **Basic Memory MCP** | http://localhost:8000/mcp | 供 Claude Code / Codex / Cursor 按需检索、读取、写入笔记 |
 | **MkDocs 知识站** | http://localhost:8088/ | 人类浏览器实时查阅同一批 Markdown 笔记 |
@@ -158,7 +164,7 @@ uv run --locked anchored-memory verify --write-check --lang zh
 your-service-repo/
 ├── AGENTS.md                           # 子项目模块结构、构建命令与底部 .ai 钩子入口（已有文件自动安全合并）
 ├── CLAUDE.md                           # 单行 @AGENTS.md 引用，保持多工具单一事实源
-├── .mcp.json                           # Claude Code MCP 接入配置 (:8000/mcp，支持保留已有其他 MCP 项）
+├── .mcp.json                           # Claude Code MCP 接入配置（支持保留已有其他 MCP 项）
 ├── .codex/config.toml                  # Codex CLI MCP 接入配置
 ├── .cursor/mcp.json                    # Cursor MCP 接入配置
 ├── .ai/

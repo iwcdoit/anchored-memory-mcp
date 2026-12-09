@@ -56,7 +56,13 @@ anchored-memory context /path/to/your-service-repo
 Multiple microservice repositories share one Basic Memory MCP instance while isolating project notes logically via **repository** metadata:
 
 ### Step 1: Mount Shared MCP Configs (`anchored-memory init`)
-Each repository connects to the shared Streamable HTTP MCP endpoint (`:8000/mcp`) via `.mcp.json`, `.codex/config.toml`, and `.cursor/mcp.json`. Everyday coding tasks incur zero MCP calls and zero extra token overhead.
+Each repository connects to the shared Streamable HTTP MCP service via `.mcp.json`, `.codex/config.toml`, and `.cursor/mcp.json`. Everyday coding tasks incur zero MCP calls and zero extra token overhead.
+
+The hosted MCP domain is [https://mcp.bottlecz.cn](https://mcp.bottlecz.cn). Connect using the full `/memory/mcp` endpoint.
+
+```bash
+anchored-memory init /path/to/your-service-repo --lang en --mcp-url https://mcp.bottlecz.cn/memory/mcp
+```
 
 ### Step 2: Single Source of Truth in `AGENTS.md`
 Agents entering a repository read a concise **AGENTS.md** (**CLAUDE.md** contains a single `@AGENTS.md` pointer) with build/test commands and a bottom routing hook:
@@ -123,7 +129,7 @@ CMEM_EMBED_LANG=en docker compose up --build --wait --wait-timeout 420
 docker compose ps
 ```
 
-| Component | Default Endpoint | Responsibility |
+| Component | Default Local Endpoint | Responsibility |
 | :--- | :--- | :--- |
 | **Basic Memory MCP** | http://localhost:8000/mcp | On-demand note search, read, write, and graph context for AI agents |
 | **MkDocs Portal** | http://localhost:8088/ | Live browser search & reading UI over the same Markdown notes |
